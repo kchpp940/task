@@ -2,20 +2,17 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 
 	"github.com/spf13/pflag"
-	"go.yaml.in/yaml/v3"
 
 	"github.com/go-task/task/v3"
 	"github.com/go-task/task/v3/args"
 	"github.com/go-task/task/v3/errors"
 	"github.com/go-task/task/v3/experiments"
-	"github.com/go-task/task/v3/importer"
 	"github.com/go-task/task/v3/internal/filepathext"
 	"github.com/go-task/task/v3/internal/flags"
 	"github.com/go-task/task/v3/internal/logger"
@@ -142,54 +139,6 @@ func run() error {
 		return os.RemoveAll(cachePath)
 	}
 
-	if importOpts := flags.GetImportOptions(); importOpts != nil {
-		importerOpts := &importer.ImportOptions{
-			FilePath: importOpts.FilePath,
-			Format:   importer.ImportFormat(importOpts.Format),
-			Precheck: importOpts.Precheck || importOpts.DryRun,
-			DryRun:   importOpts.DryRun,
-		}
-		switch importOpts.MergePolicy {
-		case "replace":
-			importerOpts.MergePolicy = importer.MergePolicyReplace
-		case "merge":
-			importerOpts.MergePolicy = importer.MergePolicyMerge
-		case "skip":
-			fallthrough
-		default:
-			importerOpts.MergePolicy = importer.MergePolicySkip
-		}
-
-		result, err := importer.ImportTasks(e.Taskfile.Tasks, importerOpts)
-		if err != nil {
-			return err
-		}
-
-		if importOpts.Output == "json" {
-			output, err := json.MarshalIndent(result, "", "  ")
-			if err != nil {
-				return err
-			}
-			fmt.Println(string(output))
-		} else {
-			printImportResult(log, result)
-		}
-
-		if !result.Success {
-			os.Exit(errors.CodeImportPrecheckFailed)
-		}
-
-		if importOpts.DryRun || importOpts.Precheck {
-			return nil
-		}
-
-		if err := saveTaskfile(e.Taskfile); err != nil {
-			return err
-		}
-
-		return nil
-	}
-
 	listOptions := task.NewListOptions(
 		flags.List,
 		flags.ListAll,
@@ -251,108 +200,4 @@ func run() error {
 	}
 
 	return e.Run(ctx, calls...)
-}
-
-func saveTaskfile(tf *ast.Taskfile) error {
-	if tf.Location == "" {
-		return errors.New("task: cannot save Taskfile - no location available")
-	}
-
-	type serializableTaskfile struct {
-		Version  string        `yaml:"version"`
-		Output   ast.Output    `yaml:"output,omitempty"`
-		Method   string        `yaml:"method,omitempty"`
-		Includes *ast.Includes `yaml:"includes,omitempty"`
-		Set      []string      `yaml:"set,omitempty"`
-		Shopt    []string      `yaml:"shopt,omitempty"`
-		Vars     *ast.Vars     `yaml:"vars,omitempty"`
-		Env      *ast.Vars     `yaml:"env,omitempty"`
-		Tasks    *ast.Tasks    `yaml:"tasks"`
-		Silent   bool          `yaml:"silent,omitempty"`
-		Dotenv   []string      `yaml:"dotenv,omitempty"`
-		Run      string        `yaml:"run,omitempty"`
-	}
-
-	stf := &serializableTaskfile{
-		Version:  "3",
-		Output:   tf.Output,
-		Method:   tf.Method,
-		Includes: tf.Includes,
-		Set:      tf.Set,
-		Shopt:    tf.Shopt,
-		Vars:     tf.Vars,
-		Env:      tf.Env,
-		Tasks:    tf.Tasks,
-		Silent:   tf.Silent,
-		Dotenv:   tf.Dotenv,
-		Run:      tf.Run,
-	}
-	if tf.Version != nil {
-		stf.Version = tf.Version.String()
-	}
-
-	data, err := yaml.Marshal(stf)
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(tf.Location, data, 0644)
-}
-
-func printImportResult(log *logger.Logger, result *importer.ImportResult) {
-	if result.Success {
-		log.Outf(logger.Green, "✓ Import successful\n")
-	} else {
-		log.Outf(logger.Red, "✗ Import failed\n")
-	}
-
-	if len(result.NewTasks) > 0 {
-		log.Outf(logger.Default, "\nNew tasks (%d):\n", len(result.NewTasks))
-		for _, name := range result.NewTasks {
-			log.Outf(logger.Default, "  + %s\n", name)
-		}
-	}
-
-	if len(result.Updated) > 0 {
-		log.Outf(logger.Default, "\nUpdated tasks (%d):\n", len(result.Updated))
-		for _, name := range result.Updated {
-			log.Outf(logger.Default, "  ~ %s\n", name)
-		}
-	}
-
-	if len(result.Warnings) > 0 {
-		log.Outf(logger.Yellow, "\nWarnings (%d):\n", len(result.Warnings))
-		for _, w := range result.Warnings {
-			if w.TaskName != "" {
-				log.Outf(logger.Yellow, "  [%s] %s\n", w.TaskName, w.Message)
-			} else {
-				log.Outf(logger.Yellow, "  %s\n", w.Message)
-			}
-		}
-	}
-
-	if len(result.Errors) > 0 {
-		log.Outf(logger.Red, "\nErrors (%d):\n", len(result.Errors))
-		for _, e := range result.Errors {
-			if e.TaskName != "" {
-				log.Outf(logger.Red, "  [%s] %s: %s\n", e.TaskName, e.Code, e.Message)
-			} else {
-				log.Outf(logger.Red, "  %s: %s\n", e.Code, e.Message)
-			}
-		}
-	}
-
-	if result.Precheck != nil {
-		log.Outf(logger.Default, "\nPrecheck Summary:\n")
-		log.Outf(logger.Default, "  Total tasks: %d\n", result.Precheck.TotalTasks)
-		log.Outf(logger.Default, "  Valid tasks: %d\n", result.Precheck.ValidTasks)
-		if result.Precheck.Dependencies != nil {
-			if result.Precheck.Dependencies.HasCycle {
-				log.Outf(logger.Red, "  Cycle detected: %v\n", result.Precheck.Dependencies.CyclePath)
-			}
-			if len(result.Precheck.Dependencies.Topological) > 0 {
-				log.Outf(logger.Default, "  Dependency order: %v\n", result.Precheck.Dependencies.Topological)
-			}
-		}
-	}
 }
