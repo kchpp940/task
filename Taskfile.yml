@@ -152,6 +152,99 @@ tasks:
     cmds:
       - gotestsum -f '{{.GOTESTSUM_FORMAT}}' -tags 'signals watch' ./...
 
+  test:import:
+    desc: Runs all import-related tests (unit + CLI e2e)
+    aliases: [t:i]
+    deps: [gotestsum:install]
+    cmds:
+      - task: test:import:unit
+      - task: test:import:e2e
+
+  test:import:unit:
+    desc: Runs importer unit tests
+    aliases: [t:i:u]
+    deps: [gotestsum:install]
+    cmds:
+      - gotestsum -f '{{.GOTESTSUM_FORMAT}}' ./importer/...
+
+  test:import:e2e:
+    desc: Runs CLI import end-to-end tests
+    aliases: [t:i:e2e]
+    deps: [gotestsum:install]
+    cmds:
+      - gotestsum -f '{{.GOTESTSUM_FORMAT}}' ./cmd/task -run TestCLI_Import -v -count=1
+
+  test:import:verify:
+    desc: Full import verification (build + unit + e2e + short test)
+    aliases: [t:i:v, import:verify]
+    cmds:
+      - go build ./...
+      - task: test:import:unit
+      - task: test:import:e2e
+      - go test ./... -short -count=1
+
+  test:import:help:
+    desc: Display import feature help and usage examples
+    aliases: [t:i:h, import:help]
+    cmds:
+      - |
+        echo "=== Import Feature - Maintenance Guide ==="
+        echo ""
+        echo "Module Boundary:"
+        echo "  - importer/importer.go       - Core import logic (skip/replace/merge strategies)"
+        echo "  - importer/serializer.go     - Taskfile serialization (WriteTaskfile)"
+        echo "  - importer/importer_test.go  - Unit tests"
+        echo "  - errors/errors_import.go    - Import-specific error types and codes (300-306)"
+        echo "  - cmd/task/import_cli_e2e_test.go - CLI E2E tests"
+        echo ""
+        echo "CLI Flags:"
+        echo "  --import <file>              Import tasks from another Taskfile"
+        echo "  --import-strategy <strategy> Import strategy: skip, replace, or merge (default: merge)"
+        echo "  --import-precheck            Only precheck the import without writing changes"
+        echo "  --dry, -n                    Dry-run mode (compatible with --import)"
+        echo ""
+        echo "Import Strategies:"
+        echo "  skip    - Skip existing tasks, only add new ones"
+        echo "  replace - Replace existing tasks with imported ones"
+        echo "  merge   - Merge existing and imported tasks (default)"
+        echo ""
+        echo "Error Codes (300-306):"
+        echo "  300 - ImportFileNotFound     - Import file not found"
+        echo "  301 - ImportFileInvalid      - Import file is invalid"
+        echo "  302 - ImportParseFailed      - Failed to parse import file"
+        echo "  303 - ImportPrecheckFailed   - Precheck failed with errors"
+        echo "  304 - ImportTaskConflict     - Task conflict detected"
+        echo "  305 - ImportWriteFailed      - Failed to write Taskfile"
+        echo "  306 - ImportInvalidStrategy  - Invalid import strategy"
+        echo ""
+        echo "Test Data Directory:"
+        echo "  testdata/import/             - E2E test fixtures"
+        echo "    Taskfile_target.yml        - Target Taskfile with existing tasks"
+        echo "    Taskfile_import.yml        - Source Taskfile to import"
+        echo "    Taskfile_dryrun.yml        - Dry-run test fixture"
+        echo "    Taskfile_strategies_*.yml  - Strategy tests fixtures"
+        echo ""
+        echo "Verification Commands:"
+        echo "  task test:import             - Run all import tests (unit + e2e)"
+        echo "  task test:import:unit        - Run importer unit tests"
+        echo "  task test:import:e2e         - Run CLI e2e tests"
+        echo "  task test:import:verify      - Full verification (build + unit + e2e + short)"
+        echo ""
+        echo "Troubleshooting:"
+        echo "  1. Build fails: Check go build ./... for compilation errors"
+        echo "  2. Unit test fails: Run go test -v ./importer/... -count=1 for details"
+        echo "  3. E2E test fails: Run go test -v ./cmd/task -run TestCLI_Import -count=1"
+        echo "  4. Import file not found: Verify path is relative to --dir or cwd"
+        echo "  5. Invalid strategy: Must be one of: skip, replace, merge"
+        echo ""
+        echo "CLI Usage Examples:"
+        echo "  task --import ./tasks.yml                    # Import with merge strategy (default)"
+        echo "  task --import ./tasks.yml --import-strategy skip    # Skip existing tasks"
+        echo "  task --import ./tasks.yml --import-strategy replace # Replace existing tasks"
+        echo "  task --import ./tasks.yml --import-precheck # Precheck only, no changes"
+        echo "  task --import ./tasks.yml --dry              # Dry-run mode"
+        echo "  task --import ./tasks.yml -v                  # Verbose output"
+
   goreleaser:test:
     desc: Tests release process without publishing
     cmds:

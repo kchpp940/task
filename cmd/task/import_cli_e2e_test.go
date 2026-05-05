@@ -29,7 +29,7 @@ func runTask(t *testing.T, args ...string) (string, int, error) {
 
 	projectRoot := getProjectRoot(t)
 
-	allArgs := append([]string{"run", "cmd/task"}, args...)
+	allArgs := append([]string{"run", "./cmd/task"}, args...)
 	cmd := exec.Command("go", allArgs...)
 	cmd.Dir = projectRoot
 
@@ -82,7 +82,7 @@ tasks:
       - echo "existing"
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "-C", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -137,7 +137,7 @@ tasks:
       - echo "original conflict"
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "skip", "-C", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "skip", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -185,7 +185,7 @@ tasks:
 `
 	createTestTaskfile(t, tmpDir, "Taskfile.yml", targetContent)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--dry", "-C", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--dry", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -233,7 +233,7 @@ tasks:
 `
 	createTestTaskfile(t, tmpDir, "Taskfile.yml", targetContent)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-precheck", "-C", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-precheck", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -264,7 +264,7 @@ func TestCLI_Import_FileNotFound(t *testing.T) {
 
 	tmpDir := t.TempDir()
 
-	output, exitCode, err := runTask(t, "--import", "nonexistent.yml", "-C", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "nonexistent.yml", "--dir", tmpDir)
 
 	if exitCode == 0 {
 		t.Error("expected non-zero exit code for nonexistent file")
@@ -289,7 +289,7 @@ tasks:
       - echo hello
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "invalid", "-C", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "invalid", "--dir", tmpDir)
 
 	if exitCode == 0 {
 		t.Error("expected non-zero exit code for invalid strategy")
@@ -323,7 +323,7 @@ tasks:
       - exit 1
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "-C", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
