@@ -85,7 +85,7 @@ func toSerializableTaskfile(tf *ast.Taskfile) *serializableTaskfile {
 	}
 
 	if tf.Version != nil {
-		stf.Version = "'" + tf.Version.String() + "'"
+		stf.Version = tf.Version.String()
 	}
 
 	if tf.Output.IsSet() {
