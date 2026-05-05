@@ -87,7 +87,37 @@ var (
 	Cert                string
 	CertKey             string
 	Interactive         bool
+
+	Import            string
+	ImportPrecheck    bool
+	ImportDryRun      bool
+	ImportMergePolicy string
+	ImportFormat      string
+	ImportOutput      string
 )
+
+type ImportOptions struct {
+	FilePath    string
+	Format      string
+	Precheck    bool
+	DryRun      bool
+	MergePolicy string
+	Output      string
+}
+
+func GetImportOptions() *ImportOptions {
+	if Import == "" {
+		return nil
+	}
+	return &ImportOptions{
+		FilePath:    Import,
+		Format:      ImportFormat,
+		Precheck:    ImportPrecheck,
+		DryRun:      ImportDryRun,
+		MergePolicy: ImportMergePolicy,
+		Output:      ImportOutput,
+	}
+}
 
 func init() {
 	// Config files can enable experiments which alter the availability and/or
@@ -153,6 +183,13 @@ func init() {
 	pflag.BoolVarP(&Failfast, "failfast", "F", getConfig(config, "FAILFAST", func() *bool { return &config.Failfast }, false), "When running tasks in parallel, stop all tasks if one fails.")
 	pflag.BoolVarP(&Global, "global", "g", false, "Runs global Taskfile, from $HOME/{T,t}askfile.{yml,yaml}.")
 	pflag.BoolVar(&Experiments, "experiments", false, "Lists all the available experiments and whether or not they are enabled.")
+
+	pflag.StringVar(&Import, "import", "", "Import tasks from a YAML or JSON file.")
+	pflag.BoolVar(&ImportPrecheck, "import-precheck", false, "Run prechecks on imported tasks before importing.")
+	pflag.BoolVar(&ImportDryRun, "import-dry-run", false, "Dry run import without modifying Taskfile.")
+	pflag.StringVar(&ImportMergePolicy, "import-merge-policy", "skip", "Merge policy for existing tasks: [skip|replace|merge].")
+	pflag.StringVar(&ImportFormat, "import-format", "auto", "Import file format: [auto|yaml|json].")
+	pflag.StringVar(&ImportOutput, "import-output", "text", "Import output format: [text|json].")
 
 	// Gentle force experiment will override the force flag and add a new force-all flag
 	if experiments.GentleForce.Enabled() {
@@ -245,6 +282,35 @@ func Validate() error {
 	// Validate certificate flags
 	if (Cert != "" && CertKey == "") || (Cert == "" && CertKey != "") {
 		return errors.New("task: --cert and --cert-key must be provided together")
+	}
+
+	// Validate import flags
+	if Import != "" {
+		validMergePolicies := map[string]bool{
+			"skip":    true,
+			"replace": true,
+			"merge":   true,
+		}
+		if !validMergePolicies[ImportMergePolicy] {
+			return errors.New("task: --import-merge-policy must be one of: skip, replace, merge")
+		}
+
+		validFormats := map[string]bool{
+			"auto": true,
+			"yaml": true,
+			"json": true,
+		}
+		if !validFormats[ImportFormat] {
+			return errors.New("task: --import-format must be one of: auto, yaml, json")
+		}
+
+		validOutputs := map[string]bool{
+			"text": true,
+			"json": true,
+		}
+		if !validOutputs[ImportOutput] {
+			return errors.New("task: --import-output must be one of: text, json")
+		}
 	}
 
 	return nil

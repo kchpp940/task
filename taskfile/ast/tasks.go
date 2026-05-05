@@ -249,3 +249,46 @@ func taskNameWithNamespace(taskName string, namespace string) string {
 	}
 	return fmt.Sprintf("%s%s%s", namespace, NamespaceSeparator, taskName)
 }
+
+func (t *Tasks) MarshalYAML() (any, error) {
+	if t == nil || t.om == nil || t.om.Len() == 0 {
+		return nil, nil
+	}
+
+	node := &yaml.Node{
+		Kind: yaml.MappingNode,
+	}
+
+	defer t.mutex.RUnlock()
+	t.mutex.RLock()
+
+	for pair := t.om.Front(); pair != nil; pair = pair.Next() {
+		taskName := pair.Key
+		task := pair.Value
+
+		keyNode := &yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Value: taskName,
+		}
+
+		valueData, err := yaml.Marshal(task)
+		if err != nil {
+			return nil, err
+		}
+
+		var valueNode yaml.Node
+		if err := yaml.Unmarshal(valueData, &valueNode); err != nil {
+			return nil, err
+		}
+
+		if valueNode.Kind == yaml.DocumentNode {
+			node.Content = append(node.Content, keyNode)
+			node.Content = append(node.Content, valueNode.Content[0])
+		} else {
+			node.Content = append(node.Content, keyNode)
+			node.Content = append(node.Content, &valueNode)
+		}
+	}
+
+	return node, nil
+}
