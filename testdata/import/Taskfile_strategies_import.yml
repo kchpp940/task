@@ -1,0 +1,21 @@
+version: '3'
+tasks:
+  merge-target:
+    desc: Imported merge task
+    summary: "This is a summary from import"
+    cmds:
+      - echo "imported cmd 1"
+    vars:
+      IMPORTED_VAR: "imported"
+  task-for-skip:
+    desc: Imported skip task
+    cmds:
+      - echo "should be skipped"
+  task-for-replace:
+    desc: Imported replace task
+    cmds:
+      - echo "replaced"
+  brand-new-task:
+    desc: Brand new task
+    cmds:
+      - echo "brand new"

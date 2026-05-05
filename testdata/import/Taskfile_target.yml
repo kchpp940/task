@@ -1,0 +1,10 @@
+version: '3'
+tasks:
+  existing-task:
+    desc: An existing task
+    cmds:
+      - echo "existing task"
+  shared-task:
+    desc: A shared task that will be imported
+    cmds:
+      - echo "original shared task"

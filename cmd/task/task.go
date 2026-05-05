@@ -13,6 +13,7 @@ import (
 	"github.com/go-task/task/v3/args"
 	"github.com/go-task/task/v3/errors"
 	"github.com/go-task/task/v3/experiments"
+	"github.com/go-task/task/v3/importer"
 	"github.com/go-task/task/v3/internal/filepathext"
 	"github.com/go-task/task/v3/internal/flags"
 	"github.com/go-task/task/v3/internal/logger"
@@ -126,6 +127,10 @@ func run() error {
 		return nil
 	}
 
+	if flags.Import != "" {
+		return handleImport(log)
+	}
+
 	e := task.NewExecutor(
 		flags.WithFlags(),
 		task.WithVersionCheck(true),
@@ -200,4 +205,136 @@ func run() error {
 	}
 
 	return e.Run(ctx, calls...)
+}
+
+func handleImport(log *logger.Logger) error {
+	wd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+
+	targetDir := wd
+	if flags.Dir != "" {
+		targetDir = flags.Dir
+	}
+
+	imp := importer.NewImporter(targetDir)
+
+	strategy, err := importer.ParseStrategy(flags.ImportStrategy)
+	if err != nil {
+		return err
+	}
+
+	var targetPath string
+	if flags.Entrypoint != "" {
+		targetPath = flags.Entrypoint
+	} else {
+		targetPath = "Taskfile.yml"
+	}
+
+	opts := importer.ImportOptions{
+		Strategy:    strategy,
+		DryRun:      flags.Dry,
+		Precheck:    flags.ImportPrecheck,
+		Interactive: flags.Interactive,
+	}
+
+	ctx := context.Background()
+
+	if flags.Verbose {
+		log.Outf(logger.Default, "Importing tasks from: %s\n", flags.Import)
+		log.Outf(logger.Default, "Target Taskfile: %s\n", targetPath)
+		log.Outf(logger.Default, "Import strategy: %s\n", strategy)
+		if opts.DryRun {
+			log.Outf(logger.Yellow, "Dry run mode: no changes will be written\n")
+		}
+		if opts.Precheck {
+			log.Outf(logger.Yellow, "Precheck mode: only validating, no changes will be written\n")
+		}
+	}
+
+	imported, err := imp.ParseImportFile(ctx, flags.Import)
+	if err != nil {
+		return err
+	}
+
+	existing, err := imp.ReadExistingTaskfile(targetPath)
+	if err != nil {
+		return err
+	}
+
+	merged, result, err := imp.Merge(existing, imported, opts)
+	if err != nil {
+		if _, ok := err.(*errors.ImportPrecheckError); !ok {
+			return err
+		}
+	}
+
+	result.TaskfileWritten = false
+	if result.HasChanges() && !opts.DryRun && !opts.Precheck {
+		if err := importer.WriteTaskfile(targetDir, merged, targetPath, opts); err != nil {
+			return err
+		}
+		result.TaskfileWritten = true
+	}
+
+	printImportResult(log, result, opts)
+
+	return nil
+}
+
+func printImportResult(log *logger.Logger, result *importer.ImportResult, opts importer.ImportOptions) {
+	if !flags.Silent {
+		if len(result.ImportedTasks) > 0 {
+			log.Outf(logger.Green, "Imported %d new task(s):\n", len(result.ImportedTasks))
+			for _, task := range result.ImportedTasks {
+				log.Outf(logger.Default, "  - %s\n", task)
+			}
+		}
+
+		if len(result.SkippedTasks) > 0 {
+			log.Outf(logger.Yellow, "Skipped %d existing task(s) (strategy: skip):\n", len(result.SkippedTasks))
+			for _, task := range result.SkippedTasks {
+				log.Outf(logger.Default, "  - %s\n", task)
+			}
+		}
+
+		if len(result.ReplacedTasks) > 0 {
+			log.Outf(logger.Magenta, "Replaced %d existing task(s) (strategy: replace):\n", len(result.ReplacedTasks))
+			for _, task := range result.ReplacedTasks {
+				log.Outf(logger.Default, "  - %s\n", task)
+			}
+		}
+
+		if len(result.MergedTasks) > 0 {
+			log.Outf(logger.Cyan, "Merged %d existing task(s) (strategy: merge):\n", len(result.MergedTasks))
+			for _, task := range result.MergedTasks {
+				log.Outf(logger.Default, "  - %s\n", task)
+			}
+		}
+
+		if len(result.Issues) > 0 {
+			log.Outf(logger.Yellow, "\nIssues found during import:\n")
+			for _, issue := range result.Issues {
+				var color logger.Color
+				switch issue.Severity {
+				case "error":
+					color = logger.Red
+				case "warning":
+					color = logger.Yellow
+				default:
+					color = logger.Default
+				}
+				log.Outf(color, "  [%s] %s: %s\n", issue.Severity, issue.TaskName, issue.Message)
+			}
+		}
+
+		if result.TaskfileWritten {
+			log.Outf(logger.Green, "\nTaskfile updated successfully.\n")
+		} else if opts.DryRun || opts.Precheck {
+			log.Outf(logger.Yellow, "\nNo changes written (dry-run or precheck mode).\n")
+		} else if !result.HasChanges() {
+			log.Outf(logger.Default, "\nNo changes needed.\n")
+		}
+	}
 }

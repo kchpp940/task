@@ -1,0 +1,6 @@
+version: '3'
+tasks:
+  imported-dry:
+    desc: This task should only appear in dry-run output
+    cmds:
+      - echo "dry run task"

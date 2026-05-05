@@ -87,6 +87,10 @@ var (
 	Cert                string
 	CertKey             string
 	Interactive         bool
+
+	Import         string
+	ImportStrategy string
+	ImportPrecheck bool
 )
 
 func init() {
@@ -153,6 +157,10 @@ func init() {
 	pflag.BoolVarP(&Failfast, "failfast", "F", getConfig(config, "FAILFAST", func() *bool { return &config.Failfast }, false), "When running tasks in parallel, stop all tasks if one fails.")
 	pflag.BoolVarP(&Global, "global", "g", false, "Runs global Taskfile, from $HOME/{T,t}askfile.{yml,yaml}.")
 	pflag.BoolVar(&Experiments, "experiments", false, "Lists all the available experiments and whether or not they are enabled.")
+
+	pflag.StringVar(&Import, "import", "", "Import tasks from another Taskfile.")
+	pflag.StringVar(&ImportStrategy, "import-strategy", "merge", "Import strategy: skip, replace, or merge (default: merge).")
+	pflag.BoolVar(&ImportPrecheck, "import-precheck", false, "Only precheck the import without writing changes.")
 
 	// Gentle force experiment will override the force flag and add a new force-all flag
 	if experiments.GentleForce.Enabled() {
@@ -245,6 +253,35 @@ func Validate() error {
 	// Validate certificate flags
 	if (Cert != "" && CertKey == "") || (Cert == "" && CertKey != "") {
 		return errors.New("task: --cert and --cert-key must be provided together")
+	}
+
+	// Validate import flags
+	if Import != "" {
+		if ImportStrategy != "" {
+			validStrategies := []string{"skip", "replace", "merge"}
+			found := false
+			for _, s := range validStrategies {
+				if ImportStrategy == s {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return errors.New("task: --import-strategy must be one of: skip, replace, merge")
+			}
+		}
+
+		if Init {
+			return errors.New("task: You can't set both --import and --init flags")
+		}
+
+		if List || ListAll || ListJson {
+			return errors.New("task: You can't use --import with --list, --list-all, or --json flags")
+		}
+
+		if Version || Help || Experiments {
+			return errors.New("task: You can't use --import with --version, --help, or --experiments flags")
+		}
 	}
 
 	return nil

@@ -1,0 +1,16 @@
+version: '3'
+tasks:
+  merge-target:
+    desc: Existing task for merge test
+    cmds:
+      - echo "existing cmd 1"
+    vars:
+      EXISTING_VAR: "existing"
+  task-for-skip:
+    desc: Task that should be skipped
+    cmds:
+      - echo "skip me"
+  task-for-replace:
+    desc: Task that should be replaced
+    cmds:
+      - echo "replace me"
