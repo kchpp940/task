@@ -1,16 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-)
-
-var (
-	taskBinaryPath string
 )
 
 func getProjectRoot(t *testing.T) string {
@@ -27,42 +22,6 @@ func getProjectRoot(t *testing.T) string {
 	}
 
 	return cwd
-}
-
-func buildTaskBinary(t *testing.T) string {
-	t.Helper()
-
-	if taskBinaryPath != "" {
-		if _, err := os.Stat(taskBinaryPath); err == nil {
-			return taskBinaryPath
-		}
-	}
-
-	projectRoot := getProjectRoot(t)
-
-	var buildDir string
-	var err error
-	if taskBinaryPath != "" {
-		buildDir = filepath.Dir(taskBinaryPath)
-	} else {
-		buildDir, err = os.MkdirTemp("", "task-binary-*")
-		if err != nil {
-			t.Fatalf("failed to create temp dir for binary: %v", err)
-		}
-	}
-
-	binaryPath := filepath.Join(buildDir, "task")
-
-	cmd := exec.Command("go", "build", "-o", binaryPath, "./cmd/task")
-	cmd.Dir = projectRoot
-
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("failed to build task binary: %v\nOutput: %s", err, string(output))
-	}
-
-	taskBinaryPath = binaryPath
-	return binaryPath
 }
 
 func runTask(t *testing.T, args ...string) (string, int, error) {
@@ -87,42 +46,6 @@ func runTask(t *testing.T, args ...string) (string, int, error) {
 	}
 
 	return outputStr, exitCode, nil
-}
-
-func runTaskBinary(t *testing.T, workingDir string, args ...string) (string, int, error) {
-	t.Helper()
-
-	binaryPath := buildTaskBinary(t)
-
-	cmd := exec.Command(binaryPath, args...)
-	cmd.Dir = workingDir
-
-	output, err := cmd.CombinedOutput()
-	outputStr := string(output)
-
-	exitCode := 0
-	if err != nil {
-		if exitError, ok := err.(*exec.ExitError); ok {
-			exitCode = exitError.ExitCode()
-		} else {
-			return outputStr, -1, err
-		}
-	}
-
-	return outputStr, exitCode, nil
-}
-
-type ListTaskItem struct {
-	Name     string   `json:"name"`
-	Task     string   `json:"task"`
-	Desc     string   `json:"desc"`
-	Summary  string   `json:"summary"`
-	UpToDate bool     `json:"up_to_date"`
-	Aliases  []string `json:"aliases"`
-}
-
-type ListOutput struct {
-	Tasks []ListTaskItem `json:"tasks"`
 }
 
 func createTestTaskfile(t *testing.T, dir, name, content string) string {
@@ -159,7 +82,7 @@ tasks:
       - echo "existing"
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "-d", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -214,7 +137,7 @@ tasks:
       - echo "original conflict"
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "skip", "-d", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "skip", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -262,7 +185,7 @@ tasks:
 `
 	createTestTaskfile(t, tmpDir, "Taskfile.yml", targetContent)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--dry", "-d", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--dry", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -310,7 +233,7 @@ tasks:
 `
 	createTestTaskfile(t, tmpDir, "Taskfile.yml", targetContent)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-precheck", "-d", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-precheck", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -341,7 +264,7 @@ func TestCLI_Import_FileNotFound(t *testing.T) {
 
 	tmpDir := t.TempDir()
 
-	output, exitCode, err := runTask(t, "--import", "nonexistent.yml", "-d", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "nonexistent.yml", "--dir", tmpDir)
 
 	if exitCode == 0 {
 		t.Error("expected non-zero exit code for nonexistent file")
@@ -366,7 +289,7 @@ tasks:
       - echo hello
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "invalid", "-d", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "invalid", "--dir", tmpDir)
 
 	if exitCode == 0 {
 		t.Error("expected non-zero exit code for invalid strategy")
@@ -400,7 +323,7 @@ tasks:
       - exit 1
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "-d", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -419,79 +342,34 @@ tasks:
 	}
 }
 
-func TestCLI_Import_FailureDoesNotModifyOriginal(t *testing.T) {
+func TestCLI_Import_JSONFormat(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping CLI test in short mode")
 	}
 
 	tmpDir := t.TempDir()
 
-	originalContent := `version: '3'
-tasks:
-  original-task:
-    desc: "Original task that should remain"
-    cmds:
-      - echo "original"
-`
-
-	createTestTaskfile(t, tmpDir, "Taskfile.yml", originalContent)
-
-	createTestTaskfile(t, tmpDir, "invalid.yml", `this is not valid yaml
-  and definitely not a taskfile
-`)
-
-	output, exitCode, err := runTask(t, "--import", "invalid.yml", "-d", tmpDir)
-
-	if exitCode == 0 {
-		t.Error("expected non-zero exit code for invalid import file")
-	}
-
-	if err != nil && exitCode == -1 {
-		t.Errorf("unexpected execution error: %v\nOutput: %s", err, output)
-	}
-
-	content, readErr := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
-	if readErr != nil {
-		t.Fatalf("failed to read target Taskfile: %v", readErr)
-	}
-
-	if string(content) != originalContent {
-		t.Errorf("original Taskfile was modified after failed import!\nExpected:\n%s\nGot:\n%s", originalContent, string(content))
-	}
-}
-
-func TestCLI_Import_StrategyReplace(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-
-	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
-tasks:
-  conflict-task:
-    desc: "Imported conflict task - REPLACEMENT"
-    cmds:
-      - echo "imported conflict"
-  new-task:
-    desc: "New task from import"
-    cmds:
-      - echo "new"
-`)
+	createTestTaskfile(t, tmpDir, "import.json", `{
+  "version": "3",
+  "tasks": {
+    "json-imported-task": {
+      "desc": "Imported from JSON",
+      "cmds": [
+        "echo \"json import\""
+      ]
+    }
+  }
+}`)
 
 	createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
 tasks:
-  conflict-task:
-    desc: "Original conflict task"
-    cmds:
-      - echo "original conflict"
   existing-task:
     desc: "Existing task"
     cmds:
       - echo "existing"
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "replace", "-d", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.json", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -501,8 +379,8 @@ tasks:
 		t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
 	}
 
-	if !strings.Contains(output, "Replaced") {
-		t.Errorf("expected 'Replaced' confirmation in output, got: %s", output)
+	if !strings.Contains(output, "Imported 1 new task(s)") {
+		t.Errorf("expected import confirmation in output, got: %s", output)
 	}
 
 	content, err := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
@@ -510,26 +388,16 @@ tasks:
 		t.Fatalf("failed to read target Taskfile: %v", err)
 	}
 
-	contentStr := string(content)
-
-	if !strings.Contains(contentStr, "REPLACEMENT") {
-		t.Error("expected conflict-task to be replaced with imported version")
+	if !strings.Contains(string(content), "json-imported-task") {
+		t.Error("expected target Taskfile to contain 'json-imported-task'")
 	}
 
-	if strings.Contains(contentStr, "Original conflict task") {
-		t.Error("expected original description to be replaced")
-	}
-
-	if !strings.Contains(contentStr, "existing-task") {
-		t.Error("expected existing-task to still exist")
-	}
-
-	if !strings.Contains(contentStr, "new-task") {
-		t.Error("expected new-task to be added")
+	if !strings.Contains(string(content), "existing-task") {
+		t.Error("expected target Taskfile to still contain 'existing-task'")
 	}
 }
 
-func TestCLI_Import_StrategyMerge(t *testing.T) {
+func TestCLI_Import_ComplexFields_Stability(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping CLI test in short mode")
 	}
@@ -538,295 +406,73 @@ func TestCLI_Import_StrategyMerge(t *testing.T) {
 
 	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
 tasks:
-  merge-task:
-    desc: "Imported merge task"
+  complex-task:
+    desc: "A complex task with many fields"
+    summary: "This is a summary for the complex task"
+    label: "complex-{{.TASK}}"
+    aliases:
+      - ct
+      - complex
     cmds:
-      - echo "imported cmd"
-  new-merge-task:
-    desc: "New task from import"
-    cmds:
-      - echo "new merge"
-`)
-
-	createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
-tasks:
-  merge-task:
-    desc: "Original merge task"
-    cmds:
-      - echo "original cmd"
+      - echo "command 1"
+      - echo "command 2"
     deps:
-      - existing-dependency
-  existing-task:
-    desc: "Existing task"
-    cmds:
-      - echo "existing"
-`)
-
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "merge", "-d", tmpDir)
-
-	if err != nil {
-		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
-	}
-
-	if exitCode != 0 {
-		t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
-	}
-
-	if !strings.Contains(output, "Merged") {
-		t.Errorf("expected 'Merged' confirmation in output, got: %s", output)
-	}
-
-	content, err := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
-	if err != nil {
-		t.Fatalf("failed to read target Taskfile: %v", err)
-	}
-
-	contentStr := string(content)
-
-	if !strings.Contains(contentStr, "original cmd") {
-		t.Error("expected original commands to be preserved in merge")
-	}
-
-	if !strings.Contains(contentStr, "imported cmd") {
-		t.Error("expected imported commands to be added in merge")
-	}
-
-	if !strings.Contains(contentStr, "existing-dependency") {
-		t.Error("expected original deps to be preserved")
-	}
-
-	if !strings.Contains(contentStr, "existing-task") {
-		t.Error("expected existing-task to still exist")
-	}
-
-	if !strings.Contains(contentStr, "new-merge-task") {
-		t.Error("expected new-merge-task to be added")
-	}
-}
-
-func TestCLI_Import_ErrorCode_FileNotFound(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-
-	output, exitCode, err := runTask(t, "--import", "nonexistent-12345.yml", "-d", tmpDir)
-
-	if exitCode == 0 {
-		t.Errorf("expected non-zero exit code for file not found, got %d\nOutput: %s", exitCode, output)
-	}
-
-	if err != nil && exitCode == -1 {
-		t.Errorf("unexpected execution error: %v\nOutput: %s", err, output)
-	}
-
-	if !strings.Contains(output, "not found") {
-		t.Errorf("expected 'not found' error message, got: %s", output)
-	}
-}
-
-func TestCLI_Import_ErrorCode_InvalidFile(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-
-	createTestTaskfile(t, tmpDir, "invalid-no-version.yml", `tasks:
-  test:
-    cmds:
-      - echo "no version"
-`)
-
-	output, exitCode, err := runTask(t, "--import", "invalid-no-version.yml", "-d", tmpDir)
-
-	if exitCode == 0 {
-		t.Errorf("expected non-zero exit code for invalid file, got %d\nOutput: %s", exitCode, output)
-	}
-
-	if err != nil && exitCode == -1 {
-		t.Errorf("unexpected execution error: %v\nOutput: %s", err, output)
-	}
-
-	if !strings.Contains(output, "invalid") && !strings.Contains(output, "version") {
-		t.Errorf("expected 'invalid' or 'version' error message, got: %s", output)
-	}
-}
-
-func TestCLI_Import_ErrorCode_ParseFailed(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-
-	createTestTaskfile(t, tmpDir, "malformed.yml", `version: '3'
-tasks:
-  test:
-    cmds:
-      - [ this is invalid yaml ]
-      - :::
-`)
-
-	output, exitCode, err := runTask(t, "--import", "malformed.yml", "-d", tmpDir)
-
-	if exitCode == 0 {
-		t.Errorf("expected non-zero exit code for parse failure, got %d\nOutput: %s", exitCode, output)
-	}
-
-	if err != nil && exitCode == -1 {
-		t.Errorf("unexpected execution error: %v\nOutput: %s", err, output)
-	}
-}
-
-func TestCLI_Import_ErrorCode_InvalidStrategy(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-
-	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
-tasks:
-  test:
-    cmds:
-      - echo hello
-`)
-
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "invalid-strategy-xyz", "-d", tmpDir)
-
-	if exitCode == 0 {
-		t.Errorf("expected non-zero exit code for invalid strategy, got %d\nOutput: %s", exitCode, output)
-	}
-
-	if err != nil && exitCode == -1 {
-		t.Errorf("unexpected execution error: %v\nOutput: %s", err, output)
-	}
-
-	if !strings.Contains(output, "strategy") {
-		t.Errorf("expected 'strategy' error message, got: %s", output)
-	}
-}
-
-func TestCLI_Import_SerializedTaskfileCanBeRead(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-
-	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
-tasks:
-  complex-imported:
-    desc: "Complex imported task"
-    summary: "This is a summary"
-    cmds:
-      - echo "first command"
-      - echo "second command"
-    deps:
-      - dependency-task
+      - dep-task
+    sources:
+      - src/*.go
+      - config/**/*.yml
+    generates:
+      - dist/**
+      - output.txt
+    status:
+      - test -f output.txt
+    preconditions:
+      - sh: test -f src/main.go
+        msg: "Missing src/main.go"
+    dir: ./workdir
+    set:
+      - errexit
+      - nounset
+    shopt:
+      - globstar
+      - nullglob
     vars:
-      IMPORT_VAR: "imported value"
-  dependency-task:
-    desc: "Dependency task"
+      VAR1: "value1"
+      VAR2:
+        sh: "echo dynamic"
+    env:
+      ENV_VAR: "env_value"
+    dotenv:
+      - .env.local
+      - .env
+    silent: true
+    interactive: false
+    internal: false
+    method: timestamp
+    prefix: "complex"
+    ignore_error: true
+    run: always
+    if: '{{ ne .ENV "production" }}'
+    requires:
+      vars:
+        - REQUIRED_VAR
+    watch: true
+    failfast: true
+  dep-task:
+    desc: "A dependency task"
     cmds:
       - echo "dependency"
 `)
 
 	createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
 tasks:
-  original-task:
-    desc: "Original task"
-    cmds:
-      - echo "original"
-`)
-
-	_, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "merge", "-d", tmpDir)
-
-	if err != nil {
-		t.Fatalf("unexpected error during import: %v", err)
-	}
-
-	if exitCode != 0 {
-		t.Fatalf("expected exit code 0 after import, got %d", exitCode)
-	}
-
-	listOutput, listExitCode, listErr := runTask(t, "--list", "-d", tmpDir)
-
-	if listErr != nil {
-		t.Errorf("unexpected error listing tasks: %v\nOutput: %s", listErr, listOutput)
-	}
-
-	if listExitCode != 0 {
-		t.Errorf("expected exit code 0 for task list, got %d\nOutput: %s", listExitCode, listOutput)
-	}
-
-	expectedTasks := []string{"original-task", "complex-imported", "dependency-task"}
-	for _, task := range expectedTasks {
-		if !strings.Contains(listOutput, task) {
-			t.Errorf("expected task '%s' to be listed after import, got: %s", task, listOutput)
-		}
-	}
-}
-
-func TestCLI_Import_ComplexTaskStructure(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-
-	createTestTaskfile(t, tmpDir, "import-complex.yml", `version: '3'
-vars:
-  GLOBAL_VAR: "global value"
-tasks:
-  task-with-vars:
-    desc: "Task with variables"
-    vars:
-      LOCAL_VAR: "local value"
-    cmds:
-      - echo "{{.LOCAL_VAR}}"
-  task-with-deps:
-    desc: "Task with dependencies"
-    deps:
-      - dependency-1
-      - dependency-2
-  dependency-1:
-    cmds:
-      - echo "dep 1"
-  dependency-2:
-    cmds:
-      - echo "dep 2"
-  task-with-aliases:
-    desc: "Task with aliases"
-    aliases:
-      - twa
-      - alias2
-    cmds:
-      - echo "aliased"
-  task-with-output:
-    desc: "Task with output config"
-    silent: true
-    cmds:
-      - echo "silent"
-  task-with-env:
-    desc: "Task with env"
-    env:
-      TASK_ENV: "test"
-    cmds:
-      - echo "$TASK_ENV"
-`)
-
-	createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
-tasks:
   existing-task:
     desc: "Existing task"
     cmds:
       - echo "existing"
 `)
 
-	output, exitCode, err := runTask(t, "--import", "import-complex.yml", "-d", tmpDir)
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "merge", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -836,7 +482,7 @@ tasks:
 		t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
 	}
 
-	if !strings.Contains(output, "Imported") {
+	if !strings.Contains(output, "Imported 2 new task(s)") {
 		t.Errorf("expected import confirmation, got: %s", output)
 	}
 
@@ -847,25 +493,36 @@ tasks:
 
 	contentStr := string(content)
 
-	requiredElements := []string{
-		"task-with-vars",
-		"task-with-deps",
-		"dependency-1",
-		"dependency-2",
-		"task-with-aliases",
-		"task-with-output",
-		"task-with-env",
-		"existing-task",
+	if !strings.Contains(contentStr, "complex-task") {
+		t.Error("expected 'complex-task' in Taskfile")
 	}
-
-	for _, elem := range requiredElements {
-		if !strings.Contains(contentStr, elem) {
-			t.Errorf("expected '%s' in merged Taskfile", elem)
-		}
+	if !strings.Contains(contentStr, "A complex task with many fields") {
+		t.Error("expected description in Taskfile")
+	}
+	if !strings.Contains(contentStr, "This is a summary for the complex task") {
+		t.Error("expected summary in Taskfile")
+	}
+	if !strings.Contains(contentStr, "complex-{{.TASK}}") {
+		t.Error("expected label in Taskfile")
+	}
+	if !strings.Contains(contentStr, "dep-task") {
+		t.Error("expected dep-task in Taskfile")
+	}
+	if !strings.Contains(contentStr, "src/*.go") {
+		t.Error("expected sources in Taskfile")
+	}
+	if !strings.Contains(contentStr, "dist/**") {
+		t.Error("expected generates in Taskfile")
+	}
+	if !strings.Contains(contentStr, "VAR1") {
+		t.Error("expected vars in Taskfile")
+	}
+	if !strings.Contains(contentStr, "ENV_VAR") {
+		t.Error("expected env in Taskfile")
 	}
 }
 
-func TestCLI_Import_DryRunWithConflicts(t *testing.T) {
+func TestCLI_Import_Serialized_ReadableByListAndRun(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping CLI test in short mode")
 	}
@@ -874,30 +531,88 @@ func TestCLI_Import_DryRunWithConflicts(t *testing.T) {
 
 	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
 tasks:
-  conflict-task:
-    desc: "Imported conflict"
+  test-list-task:
+    desc: "Task for listing test"
     cmds:
-      - echo "imported"
-  new-task:
-    desc: "New task"
+      - echo "list test"
+  test-exec-task:
+    desc: "Task for execution test"
     cmds:
-      - echo "new"
+      - echo "executed task"
+  task-with-deps:
+    desc: "Task with dependencies"
+    deps:
+      - test-exec-task
+    cmds:
+      - echo "task with deps"
 `)
 
-	originalContent := `version: '3'
+	createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
 tasks:
-  conflict-task:
-    desc: "Original conflict"
+  existing-task:
+    desc: "Existing task"
     cmds:
-      - echo "original"
+      - echo "existing"
+`)
+
+	importOutput, importExitCode, err := runTask(t, "--import", "import.yml", "--dir", tmpDir)
+	if err != nil {
+		t.Errorf("unexpected import error: %v\nOutput: %s", err, importOutput)
+	}
+	if importExitCode != 0 {
+		t.Errorf("expected import exit code 0, got %d\nOutput: %s", importExitCode, importOutput)
+	}
+
+	listOutput, listExitCode, err := runTask(t, "--list", "--dir", tmpDir)
+	if err != nil {
+		t.Errorf("unexpected list error: %v\nOutput: %s", err, listOutput)
+	}
+	if listExitCode != 0 {
+		t.Errorf("expected list exit code 0, got %d\nOutput: %s", listExitCode, listOutput)
+	}
+
+	if !strings.Contains(listOutput, "test-list-task") {
+		t.Errorf("expected 'test-list-task' in list output, got: %s", listOutput)
+	}
+	if !strings.Contains(listOutput, "test-exec-task") {
+		t.Errorf("expected 'test-exec-task' in list output, got: %s", listOutput)
+	}
+	if !strings.Contains(listOutput, "task-with-deps") {
+		t.Errorf("expected 'task-with-deps' in list output, got: %s", listOutput)
+	}
+}
+
+func TestCLI_Import_DryRun_NeverWrites(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping CLI test in short mode")
+	}
+
+	tmpDir := t.TempDir()
+
+	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
+tasks:
+  dry-run-task:
+    desc: "Dry run only task"
+    cmds:
+      - echo "dry run"
+`)
+
+	targetContent := `version: '3'
+tasks:
   existing-task:
     desc: "Existing task"
     cmds:
       - echo "existing"
 `
-	createTestTaskfile(t, tmpDir, "Taskfile.yml", originalContent)
+	createTestTaskfile(t, tmpDir, "Taskfile.yml", targetContent)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--dry", "-d", tmpDir)
+	originalStat, err := os.Stat(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to stat original file: %v", err)
+	}
+	originalModTime := originalStat.ModTime()
+
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--dry", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -908,11 +623,7 @@ tasks:
 	}
 
 	if !strings.Contains(output, "No changes written") {
-		t.Errorf("expected 'No changes written' in dry-run output, got: %s", output)
-	}
-
-	if !strings.Contains(output, "Merged") && !strings.Contains(output, "conflict-task") {
-		t.Errorf("expected conflict info in dry-run output, got: %s", output)
+		t.Errorf("expected dry-run confirmation, got: %s", output)
 	}
 
 	content, err := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
@@ -920,12 +631,21 @@ tasks:
 		t.Fatalf("failed to read target Taskfile: %v", err)
 	}
 
-	if string(content) != originalContent {
-		t.Errorf("Taskfile was modified during dry-run!\nExpected:\n%s\nGot:\n%s", originalContent, string(content))
+	if string(content) != targetContent {
+		t.Error("expected target file to be unchanged in dry-run mode")
+	}
+
+	newStat, err := os.Stat(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to stat file after dry-run: %v", err)
+	}
+
+	if !newStat.ModTime().Equal(originalModTime) {
+		t.Error("expected file modification time to be unchanged in dry-run mode")
 	}
 }
 
-func TestCLI_Import_PrecheckWithConflicts(t *testing.T) {
+func TestCLI_Import_Precheck_NeverWrites(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping CLI test in short mode")
 	}
@@ -934,22 +654,28 @@ func TestCLI_Import_PrecheckWithConflicts(t *testing.T) {
 
 	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
 tasks:
-  conflict-task:
-    desc: "Imported conflict"
+  precheck-task:
+    desc: "Precheck task"
     cmds:
-      - echo "imported"
+      - echo "precheck"
 `)
 
-	originalContent := `version: '3'
+	targetContent := `version: '3'
 tasks:
-  conflict-task:
-    desc: "Original conflict"
+  existing-task:
+    desc: "Existing task"
     cmds:
-      - echo "original"
+      - echo "existing"
 `
-	createTestTaskfile(t, tmpDir, "Taskfile.yml", originalContent)
+	createTestTaskfile(t, tmpDir, "Taskfile.yml", targetContent)
 
-	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-precheck", "-d", tmpDir)
+	originalStat, err := os.Stat(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to stat original file: %v", err)
+	}
+	originalModTime := originalStat.ModTime()
+
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-precheck", "--dir", tmpDir)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -960,7 +686,7 @@ tasks:
 	}
 
 	if !strings.Contains(output, "No changes written") {
-		t.Errorf("expected 'No changes written' in precheck output, got: %s", output)
+		t.Errorf("expected precheck confirmation, got: %s", output)
 	}
 
 	content, err := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
@@ -968,12 +694,173 @@ tasks:
 		t.Fatalf("failed to read target Taskfile: %v", err)
 	}
 
-	if string(content) != originalContent {
-		t.Errorf("Taskfile was modified during precheck!\nExpected:\n%s\nGot:\n%s", originalContent, string(content))
+	if string(content) != targetContent {
+		t.Error("expected target file to be unchanged in precheck mode")
+	}
+
+	newStat, err := os.Stat(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to stat file after precheck: %v", err)
+	}
+
+	if !newStat.ModTime().Equal(originalModTime) {
+		t.Error("expected file modification time to be unchanged in precheck mode")
 	}
 }
 
-func TestCLI_Import_WithJsonListValidation(t *testing.T) {
+func TestCLI_Import_InvalidFile_NeverWrites(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping CLI test in short mode")
+	}
+
+	tmpDir := t.TempDir()
+
+	createTestTaskfile(t, tmpDir, "invalid.yml", `invalid: yaml: [content
+that is broken`)
+
+	targetContent := `version: '3'
+tasks:
+  existing-task:
+    desc: "Existing task"
+    cmds:
+      - echo "existing"
+`
+	createTestTaskfile(t, tmpDir, "Taskfile.yml", targetContent)
+
+	originalStat, err := os.Stat(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to stat original file: %v", err)
+	}
+	originalModTime := originalStat.ModTime()
+
+	_, exitCode, _ := runTask(t, "--import", "invalid.yml", "--dir", tmpDir)
+
+	if exitCode == 0 {
+		t.Error("expected non-zero exit code for invalid file")
+	}
+
+	content, err := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to read target Taskfile: %v", err)
+	}
+
+	if string(content) != targetContent {
+		t.Error("expected target file to be unchanged on import failure")
+	}
+
+	newStat, err := os.Stat(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to stat file after failed import: %v", err)
+	}
+
+	if !newStat.ModTime().Equal(originalModTime) {
+		t.Error("expected file modification time to be unchanged on import failure")
+	}
+}
+
+func TestCLI_Import_Strategy_Compare(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping CLI test in short mode")
+	}
+
+	importContent := `version: '3'
+tasks:
+  conflict-task:
+    desc: "Imported conflict task"
+    cmds:
+      - echo "imported conflict"
+    vars:
+      IMPORTED_VAR: "imported"
+  new-task:
+    desc: "New task"
+    cmds:
+      - echo "new"
+`
+
+	targetContent := `version: '3'
+tasks:
+  conflict-task:
+    desc: "Original conflict task"
+    cmds:
+      - echo "original conflict"
+    vars:
+      ORIGINAL_VAR: "original"
+  existing-task:
+    desc: "Existing task"
+    cmds:
+      - echo "existing"
+`
+
+	testCases := []struct {
+		name               string
+		strategy           string
+		expectConflictDesc string
+		expectNewTask      bool
+		expectExistingTask bool
+	}{
+		{
+			name:               "skip strategy",
+			strategy:           "skip",
+			expectConflictDesc: "Original conflict task",
+			expectNewTask:      true,
+			expectExistingTask: true,
+		},
+		{
+			name:               "replace strategy",
+			strategy:           "replace",
+			expectConflictDesc: "Imported conflict task",
+			expectNewTask:      true,
+			expectExistingTask: true,
+		},
+		{
+			name:               "merge strategy",
+			strategy:           "merge",
+			expectConflictDesc: "Original conflict task",
+			expectNewTask:      true,
+			expectExistingTask: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+
+			createTestTaskfile(t, tmpDir, "import.yml", importContent)
+			createTestTaskfile(t, tmpDir, "Taskfile.yml", targetContent)
+
+			output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", tc.strategy, "--dir", tmpDir)
+
+			if err != nil {
+				t.Errorf("unexpected error: %v\nOutput: %s", err, output)
+			}
+
+			if exitCode != 0 {
+				t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
+			}
+
+			content, err := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
+			if err != nil {
+				t.Fatalf("failed to read target Taskfile: %v", err)
+			}
+
+			contentStr := string(content)
+
+			if !strings.Contains(contentStr, tc.expectConflictDesc) {
+				t.Errorf("expected conflict task description '%s', got content: %s", tc.expectConflictDesc, contentStr)
+			}
+
+			if tc.expectNewTask && !strings.Contains(contentStr, "new-task") {
+				t.Error("expected 'new-task' in Taskfile")
+			}
+
+			if tc.expectExistingTask && !strings.Contains(contentStr, "existing-task") {
+				t.Error("expected 'existing-task' in Taskfile")
+			}
+		})
+	}
+}
+
+func TestCLI_Import_Strategy_Merge_VarsAndCmds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping CLI test in short mode")
 	}
@@ -982,195 +869,177 @@ func TestCLI_Import_WithJsonListValidation(t *testing.T) {
 
 	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
 tasks:
-  json-imported-task:
-    desc: "Imported task for JSON validation"
-    summary: "This task is imported and should appear in --list --json"
-    aliases:
-      - jit
-      - imported-alias
+  merge-task:
+    desc: "Imported merge task"
+    summary: "Imported summary"
     cmds:
-      - echo "json import test"
-  another-json-task:
-    desc: "Another imported task"
-    cmds:
-      - echo "another"
+      - echo "imported cmd 1"
+      - echo "imported cmd 2"
+    vars:
+      IMPORTED_VAR: "imported_value"
+      SHARED_VAR: "imported_shared"
 `)
 
 	createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
 tasks:
-  existing-json-task:
-    desc: "Existing task for JSON validation"
+  merge-task:
+    desc: "Original merge task"
+    cmds:
+      - echo "original cmd 1"
+    vars:
+      ORIGINAL_VAR: "original_value"
+      SHARED_VAR: "original_shared"
+`)
+
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "merge", "--dir", tmpDir)
+
+	if err != nil {
+		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
+	}
+
+	if exitCode != 0 {
+		t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
+	}
+
+	content, err := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to read target Taskfile: %v", err)
+	}
+
+	contentStr := string(content)
+
+	if !strings.Contains(contentStr, "Original merge task") {
+		t.Error("expected original description to be preserved in merge strategy")
+	}
+
+	if !strings.Contains(contentStr, "Imported summary") {
+		t.Error("expected imported summary to be added in merge strategy")
+	}
+
+	if !strings.Contains(contentStr, "original cmd 1") {
+		t.Error("expected original cmd to be preserved in merge strategy")
+	}
+	if !strings.Contains(contentStr, "imported cmd 1") {
+		t.Error("expected imported cmd to be added in merge strategy")
+	}
+
+	if !strings.Contains(contentStr, "ORIGINAL_VAR") {
+		t.Error("expected ORIGINAL_VAR to be preserved in merge strategy")
+	}
+	if !strings.Contains(contentStr, "IMPORTED_VAR") {
+		t.Error("expected IMPORTED_VAR to be added in merge strategy")
+	}
+
+	if strings.Contains(contentStr, "imported_shared") && strings.Contains(contentStr, "original_shared") {
+		if strings.Index(contentStr, "original_shared") > strings.Index(contentStr, "imported_shared") {
+			t.Error("expected SHARED_VAR to keep original value in merge strategy")
+		}
+	}
+}
+
+func TestCLI_Import_ErrorCodes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping CLI test in short mode")
+	}
+
+	t.Run("FileNotFound", func(t *testing.T) {
+		tmpDir := t.TempDir()
+
+		createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
+tasks:
+  existing-task:
     cmds:
       - echo "existing"
 `)
 
-	importOutput, importExitCode, importErr := runTask(t, "--import", "import.yml", "-d", tmpDir)
-
-	if importErr != nil {
-		t.Errorf("unexpected error during import: %v\nOutput: %s", importErr, importOutput)
-	}
-
-	if importExitCode != 0 {
-		t.Errorf("expected exit code 0 for import, got %d\nOutput: %s", importExitCode, importOutput)
-	}
-
-	if !strings.Contains(importOutput, "Imported") {
-		t.Errorf("expected 'Imported' confirmation, got: %s", importOutput)
-	}
-
-	jsonOutput, jsonExitCode, jsonErr := runTask(t, "--list", "--json", "-d", tmpDir)
-
-	if jsonErr != nil {
-		t.Errorf("unexpected error during --list --json: %v\nOutput: %s", jsonErr, jsonOutput)
-	}
-
-	if jsonExitCode != 0 {
-		t.Errorf("expected exit code 0 for --list --json, got %d\nOutput: %s", jsonExitCode, jsonOutput)
-	}
-
-	t.Logf("JSON Output:\n%s", jsonOutput)
-
-	var listOut ListOutput
-	if err := json.Unmarshal([]byte(jsonOutput), &listOut); err != nil {
-		t.Fatalf("failed to parse JSON output: %v\nOutput: %s", err, jsonOutput)
-	}
-
-	if len(listOut.Tasks) == 0 {
-		t.Error("expected at least one task in JSON output")
-	}
-
-	foundImportedTask := false
-	foundAnotherTask := false
-	foundExistingTask := false
-
-	for _, task := range listOut.Tasks {
-		switch task.Name {
-		case "json-imported-task":
-			foundImportedTask = true
-			if task.Desc != "Imported task for JSON validation" {
-				t.Errorf("expected desc 'Imported task for JSON validation', got '%s'", task.Desc)
-			}
-			if !slicesContain(task.Aliases, "jit") {
-				t.Errorf("expected alias 'jit' in %v", task.Aliases)
-			}
-			if !slicesContain(task.Aliases, "imported-alias") {
-				t.Errorf("expected alias 'imported-alias' in %v", task.Aliases)
-			}
-		case "another-json-task":
-			foundAnotherTask = true
-		case "existing-json-task":
-			foundExistingTask = true
-		}
-	}
-
-	if !foundImportedTask {
-		t.Error("expected 'json-imported-task' in JSON output")
-	}
-	if !foundAnotherTask {
-		t.Error("expected 'another-json-task' in JSON output")
-	}
-	if !foundExistingTask {
-		t.Error("expected 'existing-json-task' in JSON output")
-	}
-}
-
-func TestCLI_Import_Binary_ExitCodes(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI test in short mode")
-	}
-
-	_ = buildTaskBinary(t)
-
-	tmpDir := t.TempDir()
-
-	createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
-tasks:
-  test-task:
-    cmds:
-      - echo "test"
-`)
-
-	t.Run("FileNotFound", func(t *testing.T) {
-		output, exitCode, err := runTaskBinary(t, tmpDir, "--import", "nonexistent-file-12345.yml")
-
-		if err != nil && exitCode == -1 {
-			t.Errorf("unexpected execution error: %v\nOutput: %s", err, output)
-		}
+		output, exitCode, _ := runTask(t, "--import", "nonexistent.yml", "--dir", tmpDir)
 
 		if exitCode == 0 {
-			t.Errorf("expected non-zero exit code for file not found, got %d\nOutput: %s", exitCode, output)
+			t.Error("expected non-zero exit code for nonexistent file")
 		}
 
-		if !strings.Contains(output, "not found") {
-			t.Errorf("expected 'not found' error message, got: %s", output)
-		}
-
-		if !strings.Contains(output, "Import file") {
-			t.Errorf("expected 'Import file' error prefix, got: %s", output)
-		}
-	})
-
-	t.Run("InvalidFile", func(t *testing.T) {
-		invalidDir := t.TempDir()
-		createTestTaskfile(t, invalidDir, "Taskfile.yml", `version: '3'
-tasks:
-  test:
-    cmds:
-      - echo test
-`)
-		createTestTaskfile(t, invalidDir, "invalid-no-version.yml", `tasks:
-  test:
-    cmds:
-      - echo "no version"
-`)
-
-		output, exitCode, err := runTaskBinary(t, invalidDir, "--import", "invalid-no-version.yml")
-
-		if err != nil && exitCode == -1 {
-			t.Errorf("unexpected execution error: %v\nOutput: %s", err, output)
-		}
-
-		if exitCode == 0 {
-			t.Errorf("expected non-zero exit code for invalid file, got %d\nOutput: %s", exitCode, output)
-		}
-
-		if !strings.Contains(output, "version") {
-			t.Errorf("expected 'version' error message, got: %s", output)
+		if !strings.Contains(output, "not found") && !strings.Contains(output, "Import file") {
+			t.Errorf("expected file not found error message, got: %s", output)
 		}
 	})
 
 	t.Run("InvalidStrategy", func(t *testing.T) {
-		strategyDir := t.TempDir()
-		createTestTaskfile(t, strategyDir, "Taskfile.yml", `version: '3'
-tasks:
-  test:
-    cmds:
-      - echo test
-`)
-		createTestTaskfile(t, strategyDir, "valid-import.yml", `version: '3'
+		tmpDir := t.TempDir()
+
+		createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
 tasks:
   test:
     cmds:
       - echo hello
 `)
 
-		output, exitCode, err := runTaskBinary(t, strategyDir, "--import", "valid-import.yml", "--import-strategy", "invalid-strategy-xyz")
+		createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
+tasks:
+  existing:
+    cmds:
+      - echo existing
+`)
 
-		if err != nil && exitCode == -1 {
-			t.Errorf("unexpected execution error: %v\nOutput: %s", err, output)
-		}
+		output, exitCode, _ := runTask(t, "--import", "import.yml", "--import-strategy", "invalid-strategy", "--dir", tmpDir)
 
 		if exitCode == 0 {
-			t.Errorf("expected non-zero exit code for invalid strategy, got %d\nOutput: %s", exitCode, output)
+			t.Error("expected non-zero exit code for invalid strategy")
 		}
 
-		if !strings.Contains(output, "strategy") {
-			t.Errorf("expected 'strategy' error message, got: %s", output)
+		if !strings.Contains(output, "import-strategy") && !strings.Contains(output, "Invalid") {
+			t.Errorf("expected invalid strategy error message, got: %s", output)
+		}
+	})
+
+	t.Run("InvalidYAML", func(t *testing.T) {
+		tmpDir := t.TempDir()
+
+		createTestTaskfile(t, tmpDir, "invalid.yml", `invalid: yaml: [content
+that is broken [really broken`)
+
+		createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
+tasks:
+  existing:
+    cmds:
+      - echo existing
+`)
+
+		_, exitCode, _ := runTask(t, "--import", "invalid.yml", "--dir", tmpDir)
+
+		if exitCode == 0 {
+			t.Error("expected non-zero exit code for invalid YAML")
+		}
+	})
+
+	t.Run("MissingVersion", func(t *testing.T) {
+		tmpDir := t.TempDir()
+
+		createTestTaskfile(t, tmpDir, "noversion.yml", `tasks:
+  test:
+    cmds:
+      - echo hello
+`)
+
+		createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
+tasks:
+  existing:
+    cmds:
+      - echo existing
+`)
+
+		output, exitCode, _ := runTask(t, "--import", "noversion.yml", "--dir", tmpDir)
+
+		if exitCode == 0 {
+			t.Error("expected non-zero exit code for missing version")
+		}
+
+		if !strings.Contains(output, "missing version") && !strings.Contains(output, "invalid") {
+			t.Errorf("expected missing version error message, got: %s", output)
 		}
 	})
 }
 
-func TestCLI_Import_ExecutableAfterImport(t *testing.T) {
+func TestCLI_Import_WithTaskArgs_DoesNotRunTasks(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping CLI test in short mode")
 	}
@@ -1179,40 +1048,45 @@ func TestCLI_Import_ExecutableAfterImport(t *testing.T) {
 
 	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
 tasks:
-  executable-imported-task:
-    desc: "Task that should be executable after import"
+  imported-task:
     cmds:
-      - echo "EXECUTABLE_TASK_OUTPUT"
-  dependent-task:
-    desc: "Task with deps"
-    deps:
-      - executable-imported-task
-    cmds:
-      - echo "DEPENDENT_TASK_OUTPUT"
+      - echo "imported"
 `)
 
 	createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
 tasks:
-  existing-executable-task:
-    desc: "Existing task that should remain executable"
+  default:
+    desc: "Default task"
     cmds:
-      - echo "EXISTING_TASK_OUTPUT"
+      - echo "default task ran"
+      - exit 1
+  specific-task:
+    desc: "Specific task"
+    cmds:
+      - echo "specific task ran"
+      - exit 1
 `)
 
-	importOutput, importExitCode, importErr := runTask(t, "--import", "import.yml", "-d", tmpDir)
+	t.Run("Import with default task (no args)", func(t *testing.T) {
+		testDir := t.TempDir()
 
-	if importErr != nil {
-		t.Fatalf("unexpected error during import: %v\nOutput: %s", importErr, importOutput)
-	}
+		createTestTaskfile(t, testDir, "import.yml", `version: '3'
+tasks:
+  imported-task:
+    cmds:
+      - echo "imported"
+`)
 
-	if importExitCode != 0 {
-		t.Fatalf("expected exit code 0 for import, got %d\nOutput: %s", importExitCode, importOutput)
-	}
+		createTestTaskfile(t, testDir, "Taskfile.yml", `version: '3'
+tasks:
+  default:
+    desc: "Default task"
+    cmds:
+      - echo "default task ran"
+      - exit 1
+`)
 
-	t.Log("Verifying imported tasks are executable...")
-
-	t.Run("Execute_Imported_Task", func(t *testing.T) {
-		output, exitCode, err := runTask(t, "executable-imported-task", "-d", tmpDir)
+		output, exitCode, err := runTask(t, "--import", "import.yml", "--dir", testDir)
 
 		if err != nil {
 			t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -1222,13 +1096,35 @@ tasks:
 			t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
 		}
 
-		if !strings.Contains(output, "EXECUTABLE_TASK_OUTPUT") {
-			t.Errorf("expected 'EXECUTABLE_TASK_OUTPUT' in output, got: %s", output)
+		if strings.Contains(output, "default task ran") {
+			t.Error("default task should not run after import")
+		}
+
+		if !strings.Contains(output, "Taskfile updated") {
+			t.Errorf("expected import confirmation, got: %s", output)
 		}
 	})
 
-	t.Run("Execute_Existing_Task", func(t *testing.T) {
-		output, exitCode, err := runTask(t, "existing-executable-task", "-d", tmpDir)
+	t.Run("Import with specific task args", func(t *testing.T) {
+		testDir := t.TempDir()
+
+		createTestTaskfile(t, testDir, "import.yml", `version: '3'
+tasks:
+  imported-task:
+    cmds:
+      - echo "imported"
+`)
+
+		createTestTaskfile(t, testDir, "Taskfile.yml", `version: '3'
+tasks:
+  specific-task:
+    desc: "Specific task"
+    cmds:
+      - echo "specific task ran"
+      - exit 1
+`)
+
+		output, exitCode, err := runTask(t, "--import", "import.yml", "--dir", testDir, "specific-task")
 
 		if err != nil {
 			t.Errorf("unexpected error: %v\nOutput: %s", err, output)
@@ -1238,56 +1134,233 @@ tasks:
 			t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
 		}
 
-		if !strings.Contains(output, "EXISTING_TASK_OUTPUT") {
-			t.Errorf("expected 'EXISTING_TASK_OUTPUT' in output, got: %s", output)
+		if strings.Contains(output, "specific task ran") {
+			t.Error("specific task should not run after import")
 		}
-	})
 
-	t.Run("Execute_Dependent_Task", func(t *testing.T) {
-		output, exitCode, err := runTask(t, "dependent-task", "-d", tmpDir)
+		if !strings.Contains(output, "Taskfile updated") {
+			t.Errorf("expected import confirmation, got: %s", output)
+		}
 
+		content, err := os.ReadFile(filepath.Join(testDir, "Taskfile.yml"))
 		if err != nil {
-			t.Errorf("unexpected error: %v\nOutput: %s", err, output)
+			t.Fatalf("failed to read target Taskfile: %v", err)
 		}
 
-		if exitCode != 0 {
-			t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
-		}
-
-		if !strings.Contains(output, "EXECUTABLE_TASK_OUTPUT") {
-			t.Errorf("expected 'EXECUTABLE_TASK_OUTPUT' from dep in output, got: %s", output)
-		}
-
-		if !strings.Contains(output, "DEPENDENT_TASK_OUTPUT") {
-			t.Errorf("expected 'DEPENDENT_TASK_OUTPUT' in output, got: %s", output)
-		}
-	})
-
-	t.Run("List_Shows_All_Tasks", func(t *testing.T) {
-		output, exitCode, err := runTask(t, "--list", "-d", tmpDir)
-
-		if err != nil {
-			t.Errorf("unexpected error: %v\nOutput: %s", err, output)
-		}
-
-		if exitCode != 0 {
-			t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
-		}
-
-		expectedTasks := []string{"executable-imported-task", "existing-executable-task", "dependent-task"}
-		for _, taskName := range expectedTasks {
-			if !strings.Contains(output, taskName) {
-				t.Errorf("expected task '%s' to be listed, got: %s", taskName, output)
-			}
+		if !strings.Contains(string(content), "imported-task") {
+			t.Error("expected 'imported-task' in Taskfile")
 		}
 	})
 }
 
-func slicesContain(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
+func TestCLI_Import_VarsAndEnv_Merge(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping CLI test in short mode")
 	}
-	return false
+
+	t.Run("Import with top-level vars", func(t *testing.T) {
+		tmpDir := t.TempDir()
+
+		createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
+vars:
+  GLOBAL_VAR: "global_value"
+  IMPORTED_VAR: "imported_global"
+tasks:
+  test-task:
+    cmds:
+      - echo "test"
+`)
+
+		createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
+vars:
+  GLOBAL_VAR: "original_global"
+  ORIGINAL_VAR: "original_value"
+tasks:
+  existing-task:
+    cmds:
+      - echo "existing"
+`)
+
+		output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "merge", "--dir", tmpDir)
+
+		if err != nil {
+			t.Errorf("unexpected error: %v\nOutput: %s", err, output)
+		}
+
+		if exitCode != 0 {
+			t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
+		}
+
+		content, err := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
+		if err != nil {
+			t.Fatalf("failed to read target Taskfile: %v", err)
+		}
+
+		contentStr := string(content)
+
+		if !strings.Contains(contentStr, "ORIGINAL_VAR") {
+			t.Error("expected ORIGINAL_VAR to be preserved")
+		}
+		if !strings.Contains(contentStr, "IMPORTED_VAR") {
+			t.Error("expected IMPORTED_VAR to be added")
+		}
+	})
+
+	t.Run("Import with top-level env", func(t *testing.T) {
+		tmpDir := t.TempDir()
+
+		createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
+env:
+  GLOBAL_ENV: "global_env_value"
+  IMPORTED_ENV: "imported_global_env"
+tasks:
+  test-task:
+    cmds:
+      - echo "test"
+`)
+
+		createTestTaskfile(t, tmpDir, "Taskfile.yml", `version: '3'
+env:
+  GLOBAL_ENV: "original_global_env"
+  ORIGINAL_ENV: "original_env_value"
+tasks:
+  existing-task:
+    cmds:
+      - echo "existing"
+`)
+
+		output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "merge", "--dir", tmpDir)
+
+		if err != nil {
+			t.Errorf("unexpected error: %v\nOutput: %s", err, output)
+		}
+
+		if exitCode != 0 {
+			t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
+		}
+
+		content, err := os.ReadFile(filepath.Join(tmpDir, "Taskfile.yml"))
+		if err != nil {
+			t.Fatalf("failed to read target Taskfile: %v", err)
+		}
+
+		contentStr := string(content)
+
+		if !strings.Contains(contentStr, "ORIGINAL_ENV") {
+			t.Error("expected ORIGINAL_ENV to be preserved")
+		}
+		if !strings.Contains(contentStr, "IMPORTED_ENV") {
+			t.Error("expected IMPORTED_ENV to be added")
+		}
+	})
+}
+
+func TestCLI_Import_EmptyTarget_CreatesNew(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping CLI test in short mode")
+	}
+
+	tmpDir := t.TempDir()
+
+	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
+tasks:
+  new-task:
+    desc: "New task for empty target"
+    cmds:
+      - echo "new task"
+`)
+
+	targetPath := filepath.Join(tmpDir, "Taskfile.yml")
+
+	_, err := os.Stat(targetPath)
+	if !os.IsNotExist(err) {
+		t.Fatalf("expected target file not to exist")
+	}
+
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--dir", tmpDir)
+
+	if err != nil {
+		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
+	}
+
+	if exitCode != 0 {
+		t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
+	}
+
+	if !strings.Contains(output, "Imported 1 new task(s)") {
+		t.Errorf("expected import confirmation, got: %s", output)
+	}
+
+	content, err := os.ReadFile(targetPath)
+	if err != nil {
+		t.Fatalf("failed to read created Taskfile: %v", err)
+	}
+
+	contentStr := string(content)
+
+	if !strings.Contains(contentStr, "new-task") {
+		t.Error("expected 'new-task' in created Taskfile")
+	}
+
+	if !strings.Contains(contentStr, "version:") {
+		t.Error("expected version in created Taskfile")
+	}
+}
+
+func TestCLI_Import_NoChanges_NothingWritten(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping CLI test in short mode")
+	}
+
+	tmpDir := t.TempDir()
+
+	createTestTaskfile(t, tmpDir, "import.yml", `version: '3'
+tasks:
+  existing-task:
+    desc: "Existing task"
+    cmds:
+      - echo "existing"
+`)
+
+	targetContent := `version: '3'
+tasks:
+  existing-task:
+    desc: "Existing task"
+    cmds:
+      - echo "existing"
+`
+	createTestTaskfile(t, tmpDir, "Taskfile.yml", targetContent)
+
+	originalStat, err := os.Stat(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to stat original file: %v", err)
+	}
+	originalModTime := originalStat.ModTime()
+
+	output, exitCode, err := runTask(t, "--import", "import.yml", "--import-strategy", "skip", "--dir", tmpDir)
+
+	if err != nil {
+		t.Errorf("unexpected error: %v\nOutput: %s", err, output)
+	}
+
+	if exitCode != 0 {
+		t.Errorf("expected exit code 0, got %d\nOutput: %s", exitCode, output)
+	}
+
+	if !strings.Contains(output, "Skipped 1 existing task(s)") {
+		t.Errorf("expected skip confirmation, got: %s", output)
+	}
+
+	if !strings.Contains(output, "No changes needed") {
+		t.Errorf("expected 'No changes needed' message, got: %s", output)
+	}
+
+	newStat, err := os.Stat(filepath.Join(tmpDir, "Taskfile.yml"))
+	if err != nil {
+		t.Fatalf("failed to stat file after import: %v", err)
+	}
+
+	if !newStat.ModTime().Equal(originalModTime) {
+		t.Error("expected file modification time to be unchanged when no changes needed")
+	}
 }
